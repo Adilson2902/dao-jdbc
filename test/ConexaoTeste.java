@@ -14,6 +14,8 @@ import java.util.logging.Logger;
 
 public class ConexaoTeste {
     private static class DriverLocal implements Driver {
+        int commits, rollbacks, closes;
+        boolean failRollback;
         public boolean acceptsURL(String url) { return "jdbc:teste:local".equals(url); }
         public Connection connect(String url, Properties props) {
             if (!acceptsURL(url)) return null;
@@ -22,7 +24,13 @@ public class ConexaoTeste {
             return (Connection) Proxy.newProxyInstance(getClass().getClassLoader(),
                     new Class<?>[]{Connection.class}, (proxy, method, argumentos) -> {
                         switch (method.getName()) {
-                        case "close": closed[0] = true; return null;
+                        case "close": closes++; closed[0] = true; return null;
+                        case "setAutoCommit": assert Boolean.FALSE.equals(argumentos[0]); return null;
+                        case "commit": commits++; return null;
+                        case "rollback":
+                            rollbacks++;
+                            if (failRollback) throw new java.sql.SQLException("rollback");
+                            return null;
                         case "isClosed": return closed[0];
                         default: throw new UnsupportedOperationException(method.getName());
                         }
@@ -36,7 +44,7 @@ public class ConexaoTeste {
     }
 
     public static void main(String[] args) throws Exception {
-        Driver driver = new DriverLocal();
+        DriverLocal driver = new DriverLocal();
         Path file = Files.createTempFile("jdbc-local-", ".properties");
         String previous = System.getProperty("db.config");
         try {
@@ -47,6 +55,22 @@ public class ConexaoTeste {
             Files.write(file, Collections.singletonList("dburl=jdbc:teste:local"));
             Connection a = DB.getConnection();
             assert DB.getConnection() == a;
+            int value = DB.inTransaction(c -> { assert c != a; return 5; });
+            assert value == 5 && driver.commits == 1 && driver.closes == 1;
+            try {
+                DB.inTransaction(c -> { throw new IllegalStateException("cancelada"); });
+                throw new AssertionError();
+            } catch (IllegalStateException expected) { assert driver.rollbacks == 1; }
+            driver.failRollback = true;
+            try {
+                DB.inTransaction(c -> { throw new java.sql.SQLException("original"); });
+                throw new AssertionError();
+            } catch (DbException expected) {
+                assert expected.getCause().getMessage().equals("original");
+                assert expected.getCause().getSuppressed().length == 1;
+            }
+            assert driver.commits == 1 && driver.rollbacks == 2 && driver.closes == 3;
+            assert !a.isClosed() && DB.getConnection() == a;
             DB.closeConnection();
             DB.closeConnection();
             assert a.isClosed();

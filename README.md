@@ -4,6 +4,12 @@
 
 Módulo de infraestrutura para abrir e encerrar uma conexão JDBC. A classe DB carrega propriedades e converte falhas do driver em exceções da aplicação.
 
+## Transações com conexão exclusiva
+
+O método `DB.inTransaction` confirma a operação ao retornar e tenta revertê-la em caso de erro. A conexão fecha depois da execução e a exceção original guarda uma eventual falha de rollback. Use a conexão recebida apenas dentro da operação.
+
+Use `javac -encoding UTF-8 -d out -sourcepath src test/ConexaoTeste.java && java -ea -cp out ConexaoTeste` para executar a suíte local.
+
 ## Por onde começar
 
 - [src/db/DB.java](./src/db/DB.java)
